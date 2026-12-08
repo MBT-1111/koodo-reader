@@ -7,7 +7,10 @@ import PopupMenu from "../../components/popups/popupMenu";
 import Background from "../../components/background";
 import StyleUtil from "../../utils/reader/styleUtil";
 import "./index.css";
-import { htmlMouseEvent } from "../../utils/reader/mouseEvent";
+import {
+  closeReaderDialogs,
+  htmlMouseEvent,
+} from "../../utils/reader/mouseEvent";
 import {
   setupOverlayTurn,
   teardownOverlayTurn,
@@ -60,6 +63,10 @@ import { parseWithSystemOCR } from "../../utils/request/common";
 import { isElectron } from "react-device-detect";
 import axios from "axios";
 import { getBuiltinOcr } from "../../utils/plugins/rendererRegistry";
+import {
+  executeCustomOcr,
+  isCustomRendererPlugin,
+} from "../../utils/plugins/customPlugin";
 import { getBuiltinEngineOcrWorker } from "../../utils/reader/builtinOcrUtil";
 import { resolveStoredPlugin } from "../../utils/plugins/records";
 import type { PluginConfig } from "../../utils/plugins/types";
@@ -77,7 +84,6 @@ export interface ViewerProps {
 
   handleLeaveReader: (position: string) => void;
   handleEnterReader: (position: string) => void;
-  handleCloseDialogs: () => void;
 }
 
 export interface ViewerState {
@@ -183,7 +189,6 @@ const Viewer = (props: ViewerProps) => {
     handleReaderMode,
     handleBackgroundColor,
     handleLeaveReader: props.handleLeaveReader,
-    handleCloseDialogs: props.handleCloseDialogs,
   };
   const propsRef = useLatest(connected);
   const [state, setState] = useState<ViewerState>({
@@ -377,10 +382,27 @@ const Viewer = (props: ViewerProps) => {
     };
 
     const builtinOcr = getBuiltinOcr(rawOcrEngine);
-    if (builtinOcr) {
+    // 除内置插件外，自定义 OCR 插件的 key 也会出现在 OCR 引擎配置中
+    const isOcrPluginEngine =
+      Boolean(builtinOcr) ||
+      (rawOcrEngine !== "official-ai-ocr" &&
+        rawOcrEngine !== "system-ocr" &&
+        rawOcrEngine !== "tesseract" &&
+        rawOcrEngine !== "paddle");
+    if (isOcrPluginEngine) {
       const record = await DatabaseService.getRecord(rawOcrEngine, "plugins");
       const plugin = record ? await resolveStoredPlugin(record) : undefined;
-      if (plugin) {
+      const ocr =
+        builtinOcr ??
+        (plugin && plugin.type === "ocr" && isCustomRendererPlugin(plugin)
+          ? executeCustomOcr(plugin)
+          : undefined);
+      if (plugin && ocr) {
+        ocrLang = getDefaultOcrLang(
+          rawOcrEngine,
+          propsRef.current.currentBook,
+          plugin
+        );
         const pluginConfig = {
           ...(plugin.config as PluginConfig),
         } as PluginConfig;
@@ -389,7 +411,7 @@ const Viewer = (props: ViewerProps) => {
         }
         externalWorker = {
           recognize: (imageBase64: string) =>
-            builtinOcr(imageBase64, axios, pluginConfig),
+            ocr(imageBase64, axios, pluginConfig),
         };
         ocrEngine = "plugin-ocr";
       } else {
@@ -465,7 +487,11 @@ const Viewer = (props: ViewerProps) => {
         isHyphenation: ConfigService.getReaderConfig("isHyphenation"),
         isStartFromEven: ConfigService.getReaderConfig("isStartFromEven"),
         isShowTotalPage: ConfigService.getReaderConfig("isShowTotalPage"),
-        isAllowScript: ConfigService.getReaderConfig("isAllowScript"),
+        isAllowScript: ConfigService.getAllListConfig(
+          "allowScriptBooks"
+        ).includes(propsRef.current.currentBook.key)
+          ? "yes"
+          : "no",
         isBionic: ConfigService.getReaderConfig("isBionic"),
         isParagraphMode: ConfigService.getAllListConfig(
           "paragraphModeBooks"
@@ -803,7 +829,7 @@ const Viewer = (props: ViewerProps) => {
       doc.addEventListener("pointerdown", () => beginReaderSelection(doc));
       doc.addEventListener("pointercancel", () => endReaderSelection(doc));
       doc.addEventListener("click", () => {
-        propsRef.current.handleCloseDialogs();
+        closeReaderDialogs();
         propsRef.current.handleLeaveReader("left");
         propsRef.current.handleLeaveReader("right");
         propsRef.current.handleLeaveReader("top");

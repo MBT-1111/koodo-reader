@@ -6,6 +6,7 @@ import { useAppStore } from "../../../store/useAppStore";
 
 export interface SliderListProps {
   item: any;
+  onApply?: () => void;
 }
 
 const SliderList = (props: SliderListProps) => {
@@ -97,6 +98,7 @@ const SliderList = (props: SliderListProps) => {
   };
 
   const handleRest = async (_mode: string) => {
+    props.onApply?.();
     renderBookFunc();
   };
   const onValueChange = (
@@ -203,7 +205,13 @@ const SliderList = (props: SliderListProps) => {
           {getDisplayValue(state[props.item.mode])}
         </span>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-around" }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-around",
+          gap: "10px",
+        }}
+      >
         <span className="ultra-small-size">{props.item.minLabel}</span>
         <div className="font-size-selector">
           <input
@@ -225,7 +233,7 @@ const SliderList = (props: SliderListProps) => {
             style={{
               position: "absolute",
               bottom: "11px",
-              width: props.item.title === "Page width" ? "100%" : "200px",
+              width: "100%",
             }}
           />
         </div>

@@ -233,7 +233,8 @@ const { isInside } = require('../src/utils/main/custom/runtime');
     await page.locator('.tag-list-item').filter({ hasText: 'Fixture tag' }).locator('.center').evaluate(node => node.click());
     await page.locator('.tag-list-item.active-tag').waitFor();
     assert.match(await page.locator('.tag-list-item.active-tag').innerText(), /Fixture tag/);
-    await page.locator('.note-type-select').selectOption('markdown');
+    const markdownType = page.locator('.note-type-tabs').getByRole('button', { name: 'MD', exact: true });
+    await markdownType.click();
     await page.locator('.editor-box').fill('**A synthetic note**');
     assert.equal(await page.locator('.note-preview-pane strong').innerText(), 'A synthetic note');
     await page.locator('.note-button-container .book-manage-title').last().evaluate(node => node.click());
@@ -247,7 +248,7 @@ const { isInside } = require('../src/utils/main/custom/runtime');
       state.handleNoteKey(key); state.handleMenuMode('note'); state.handleOpenMenu(true);
     }, notes[0].key);
     await page.locator('.tag-list-item.active-tag').waitFor();
-    assert.equal(await page.locator('.note-type-select').inputValue(), 'markdown');
+    assert.equal(await markdownType.getAttribute('aria-pressed'), 'true');
     const safePreview = await page.evaluate(async () => {
       const { renderNoteHtml } = await import('/src/components/noteContent/component.tsx');
       return renderNoteHtml('<b>Safe</b><script>alert(1)</script><img src="x" onerror="alert(1)">', 'html');

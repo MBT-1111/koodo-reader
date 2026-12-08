@@ -51,6 +51,7 @@ const INVOKE_CHANNELS = new Set([
   "set-auto-maximize",
   "toggle-auto-launch",
   "toggle-minimize-to-tray",
+  "set-system-title-bar",
   "open-explorer-folder",
   "get-debug-logs",
   "hide-reader",

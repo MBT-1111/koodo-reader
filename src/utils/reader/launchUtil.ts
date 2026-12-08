@@ -42,6 +42,7 @@ export const initTheme = () => {
     isElectron ? osName + " " + osVersion : browserName + " " + browserVersion
   );
   if (!ConfigService.getReaderConfig("appSkin")) {
+    ConfigService.setItem("isNewUser", "yes");
     ConfigService.setReaderConfig("appSkin", "system");
     //new user don't need to upgrade
     ConfigService.setItem("isUpgradedConfig", "yes");
@@ -126,9 +127,12 @@ export const applyAppBackgroundImage = async () => {
   const imageId = ConfigService.getReaderConfig("appBackgroundImage") || "";
   const root = document.getElementById("root");
   if (!root) return;
-  // Keep the root opaque so a cleared background image cannot leave the
-  // previous frame visible while the browser repaints the page.
-  root.style.backgroundColor = "var(--app-bg)";
+  // 摸鱼模式窗口透明，root 必须保持透明才能透出桌面；
+  // 普通模式下保持不透明，避免清除背景图后重绘期间露出上一帧画面
+  root.style.backgroundColor =
+    ConfigService.getReaderConfig("isMergeWord") === "yes"
+      ? "transparent"
+      : "var(--app-bg)";
   if (imageId) {
     const meta = BackgroundUtil.getImageMeta(imageId);
     const imageUrl = await BackgroundUtil.loadImage(imageId, meta?.extension);

@@ -47,6 +47,12 @@ export const generalSettingList = [
   },
   {
     isElectron: true,
+    title: "Use system window title bar",
+    desc: "Show the minimize, maximize and close buttons in the system title bar instead of the built-in immersive title bar. Applies to reading windows opened afterwards",
+    propName: "isUseSystemTitleBar",
+  },
+  {
+    isElectron: true,
     title: "Open book without adding it to library",
     desc: "When opening books in the file manager with Koodo, the opened books won't be added to the library",
     propName: "isPreventAdd",
@@ -120,7 +126,7 @@ export const appearanceSettingList = [
   },
   {
     isElectron: false,
-    title: "Enable simulated book spine",
+    title: "Enable simulated book cover",
     desc: "Show a simulated spine and shadow on book covers to make them look like physical books",
     propName: "isEnableBookSpine",
   },

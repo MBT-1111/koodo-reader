@@ -19,6 +19,7 @@ import {
   sanitizeUnsafeHtml,
 } from "../../../utils/common";
 import toast from "react-hot-toast";
+import copy from "copy-text-to-clipboard";
 import DatabaseService from "../../../utils/storage/databaseService";
 import {
   getDictText,
@@ -49,6 +50,7 @@ export interface PopupDictState {
   dictTarget: string;
 
   isAddNew: boolean;
+  isLookingUp: boolean;
 
   aiAnswer: string;
   isAiWaiting: boolean;
@@ -87,6 +89,7 @@ const PopupDict = (props: PopupDictProps) => {
     dictService: ConfigService.getReaderConfig("dictService"),
     dictTarget: ConfigService.getReaderConfig("dictTarget") || "",
     isAddNew: false,
+    isLookingUp: true,
     aiAnswer: "",
     isAiWaiting: false,
     isAiStreaming: false,
@@ -102,6 +105,7 @@ const PopupDict = (props: PopupDictProps) => {
 
   const aiTextAccumulator = useRef<string>("");
   const updateInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const dictTextBoxRef = useRef<HTMLDivElement>(null);
 
   const startUpdateInterval = () => {
     if (updateInterval.current) {
@@ -388,7 +392,13 @@ const PopupDict = (props: PopupDictProps) => {
         return;
       }
     }
-    const dictText = await handleDict(originalText);
+    updateState({ isLookingUp: true });
+    let dictText = "";
+    try {
+      dictText = await handleDict(originalText);
+    } finally {
+      updateState({ isLookingUp: false });
+    }
     handleRecordHistory(
       originalText,
       originalSentence || "",
@@ -397,6 +407,15 @@ const PopupDict = (props: PopupDictProps) => {
   };
 
   const handleLookUpRef = useLatest(handleLookUp);
+
+  const handleCopyDict = () => {
+    const word = stateRef.current.word.trim();
+    const dictText = dictTextBoxRef.current?.innerText.trim() || "";
+    const content = [word, dictText].filter(Boolean).join("\n\n");
+    if (!content) return;
+    copy(content);
+    toast.success(t("Copying successful"));
+  };
 
   // componentDidMount: 首次查词
   useEffect(() => {
@@ -477,10 +496,10 @@ const PopupDict = (props: PopupDictProps) => {
             ? {
                 paddingLeft: 15,
                 paddingRight: 15,
-                height: "calc(100% - 65px)",
+                height: "calc(100% - 20px)",
                 width: "calc(100% - 30px)",
               }
-            : { height: "calc(100% - 65px)" }
+            : { height: "calc(100% - 20px)" }
         }
       >
         <div className="dict-service-container" style={{ zIndex: 1 }}>
@@ -627,7 +646,7 @@ const PopupDict = (props: PopupDictProps) => {
           </div>
         )}
         {!state.isAddNew && (
-          <div className="dict-text-box">
+          <div className="dict-text-box" ref={dictTextBoxRef}>
             {Parser(
               sanitizeUnsafeHtml(state.dictText + "<address></address>") ||
                 " ",
@@ -670,6 +689,13 @@ const PopupDict = (props: PopupDictProps) => {
                   )}
               </div>
             )}
+          </div>
+        )}
+        {!state.isAddNew && !state.isLookingUp && (
+          <div className="dict-button-container">
+            <span className="dict-action-button" onClick={handleCopyDict}>
+              <Trans>Copy</Trans>
+            </span>
           </div>
         )}
       </div>

@@ -57,6 +57,7 @@ export const supportedFormats = [
   ".rtf",
   ".md",
   ".fb2",
+  ".umd",
   ".chm",
   ".cbz",
   ".cbt",
@@ -91,7 +92,15 @@ export const calculateFileMD5 = (file: File): Promise<string> => {
         window.electronAPI.crypto
           .fileMd5(filePath)
           .then(resolve)
-          .catch(() => {
+          .catch((error) => {
+            // Path-only placeholders (new File([], name)) hold no bytes, so a
+            // FileReader fallback would hash empty content and store a bogus
+            // digest. Report the disk hashing error instead; files with real
+            // in-memory bytes keep the fallback.
+            if (file.slice().size === 0) {
+              reject(error);
+              return;
+            }
             const reader = new FileReader();
             reader.onload = (event) => {
               const arrayBuffer = event.target?.result as ArrayBuffer;
@@ -168,14 +177,31 @@ export const vexTextareaAsync = (message, value = "") => {
 export const vexComfirmAsync = (
   message: string,
   confirmText: string = "Confirm",
-  cancelText: string = "Cancel"
+  cancelText: string = "Cancel",
+  tutorialUrl?: string
 ) => {
   return new Promise((resolve) => {
     window.vex.dialog.buttons.YES.text = i18n.t(confirmText);
     window.vex.dialog.buttons.NO.text = i18n.t(cancelText);
-    window.vex.dialog.confirm({
+    window.vex.dialog.open({
       unsafeMessage: i18n.t(message),
       contentClassName: "custom-confirm-width",
+      buttons: [
+        window.vex.dialog.buttons.YES,
+        window.vex.dialog.buttons.NO,
+        ...(tutorialUrl
+          ? [
+              {
+                text: i18n.t("Tutorial"),
+                type: "button",
+                className: "vex-dialog-button-secondary",
+                click: function () {
+                  openExternalUrl(tutorialUrl);
+                },
+              },
+            ]
+          : []),
+      ],
       callback: (value) => {
         if (value) {
           resolve(true);
@@ -185,6 +211,48 @@ export const vexComfirmAsync = (
       },
     });
   });
+};
+/**
+ * Warn new web users that browser cache storage may be cleared by the system.
+ * Resolves true when storing in the browser cache may proceed, false when the
+ * user wants to go back to the storage location selection.
+ */
+export const confirmBrowserStorageWarningAsync = async (
+  isChoosingBrowserStorage = false
+): Promise<boolean> => {
+  if (
+    isElectron ||
+    ConfigService.getItem("isNewUser") !== "yes" ||
+    ConfigService.getItem("isStorageWarningShown") === "yes"
+  ) {
+    return true;
+  }
+  const message =
+    "Your data is stored in the browser cache and may be cleared by the system at any time. To reduce the risk of data loss, please download the desktop app, or switch to a Chromium-based browser such as Chrome or Edge and save your data in a local folder.";
+  if (isChoosingBrowserStorage) {
+    const reconsider = await vexComfirmAsync(
+      message,
+      "Think about it",
+      "Still insist"
+    );
+    if (reconsider) {
+      // Keep the warning for the next attempt, the user has not decided yet.
+      return false;
+    }
+  } else {
+    const confirmed = await vexComfirmAsync(
+      message,
+      "Download desktop app",
+      "I understand"
+    );
+    if (confirmed) {
+      openExternalUrl(
+        getWebsiteUrl() + getWebsiteLang() + "/download?version=stable"
+      );
+    }
+  }
+  ConfigService.setItem("isStorageWarningShown", "yes");
+  return true;
 };
 const NAMESPACE = "__KOODO_EXTENSION__";
 
@@ -761,12 +829,21 @@ export const getPageWidth = (
   let pageOffset = "";
   let pageWidth = 0;
   if (readerMode === "scroll" || readerMode === "single") {
-    //页面宽度以 scale=1 的默认宽度（视口宽度 * 0.6）为基准等比例缩放，
+    //页面宽度以 scale=1 的默认宽度为基准等比例缩放，
     //使预设百分比与实际显示宽度成正比，避免低百分比时出现过窄页面
+    //窄窗口下的单页（含双页自动切换场景）以与双页一致的可用全宽为基准，减小两侧空白
+    const isNarrowSinglePage =
+      readerMode === "single" &&
+      document.body.clientWidth < AUTO_SINGLE_PAGE_MAX_WIDTH;
+    const lockedPanelWidth =
+      (isNavLocked ? 300 : 0) + (isSettingLocked ? 300 : 0);
+    let baseWidth = isNarrowSinglePage
+      ? document.body.clientWidth - 2 * margin - 80 - lockedPanelWidth
+      : document.body.clientWidth * 0.6;
+    //窄窗口的基准宽度已扣除固定侧边栏，缩放后不再重复扣减
     let preWidth =
-      document.body.clientWidth * 0.6 * Math.abs(parseFloat(scale)) -
-      (isNavLocked ? 300 : 0) -
-      (isSettingLocked ? 300 : 0);
+      baseWidth * Math.abs(parseFloat(scale)) -
+      (isNarrowSinglePage ? 0 : lockedPanelWidth);
     let width = findValidMultiple(preWidth);
     pageOffset = `calc(50vw + ${isNavLocked ? 150 : 0}px - ${
       isSettingLocked ? 150 : 0
@@ -1094,6 +1171,7 @@ export const checkMissingBook = async () => {
   var fs = window.electronAPI.fs;
   var path = window.electronAPI.path;
   let bookList = (await BookUtil.getBookList()) as Book[];
+  let failedBooks: string[] = [];
   for (let index = 0; index < bookList.length; index++) {
     const book = bookList[index];
     let fileName = book.key + "." + book.format.toLowerCase();
@@ -1108,8 +1186,29 @@ export const checkMissingBook = async () => {
       });
     }
     if (book.path && fs.existsSync(book.path)) {
-      fs.copyFileSync(book.path, expectedPath);
+      try {
+        fs.copyFileSync(book.path, expectedPath);
+      } catch (error) {
+        // a single book copy failure should not interrupt the whole sync
+        console.error(
+          "Failed to restore book from original path:",
+          book.name,
+          error
+        );
+        failedBooks.push(book.name);
+      }
     }
+  }
+  if (failedBooks.length > 0) {
+    toast.error(
+      i18n.t(
+        "Failed to restore books from their original path, sync will continue"
+      ) +
+        ": " +
+        failedBooks.slice(0, 3).join(", ") +
+        (failedBooks.length > 3 ? "..." : ""),
+      { duration: 6000 }
+    );
   }
 };
 export const checkBrokenDatabase = async () => {
@@ -2100,10 +2199,16 @@ export const getDefaultOcrEngine = (currentBook: any) => {
     return "system-ocr";
   }
 };
-export const getOcrLangList = (engine: string) => {
+export const getOcrLangList = (engine: string, plugin?: Plugin) => {
   const pluginDefinition = getBuiltinPluginDefinition(engine);
-  if (pluginDefinition?.type === "ocr") {
-    const langList = pluginDefinition.langList;
+  // 内置 OCR 插件以目录定义为准，自定义 OCR 插件则由调用方传入已安装的记录
+  const langList =
+    pluginDefinition?.type === "ocr"
+      ? pluginDefinition.langList
+      : plugin?.type === "ocr"
+        ? plugin.langList
+        : undefined;
+  if (langList) {
     if (Array.isArray(langList)) {
       if (langList.length <= 1) {
         return [];
@@ -2116,7 +2221,7 @@ export const getOcrLangList = (engine: string) => {
     }
     if (
       Object.keys(langList).length <= 1 &&
-      !pluginDefinition.defaultConfig.language
+      !pluginDefinition?.defaultConfig.language
     ) {
       return [];
     }
@@ -2155,10 +2260,14 @@ export const getOcrLangList = (engine: string) => {
   }
   return list;
 };
-export const getDefaultOcrLang = (engine: string, currentBook: any) => {
+export const getDefaultOcrLang = (
+  engine: string,
+  currentBook: any,
+  plugin?: Plugin
+) => {
   const pluginDefinition = getBuiltinPluginDefinition(engine);
-  if (pluginDefinition?.type === "ocr") {
-    const pluginLangList = getOcrLangList(engine);
+  if (pluginDefinition?.type === "ocr" || plugin?.type === "ocr") {
+    const pluginLangList = getOcrLangList(engine, plugin);
     if (pluginLangList.length === 0) {
       return "";
     }
@@ -2380,7 +2489,10 @@ export const clearComicTemp = () => {
   try {
     const fs = window.electronAPI.fs;
     const path = window.electronAPI.path;
-    const base = path.join(path.dirname(getStorageLocation() || ""), "comic");
+    // 主进程解压漫画到 userData/uploads/comic（dirPath/comic），
+    // 不是 dirname(storageLocation)/comic；自定义书库时后者可能在允许目录外。
+    const dirPath = window.electronAPI.sendSync("user-data", "ping");
+    const base = path.join(dirPath, "comic");
     if (fs.existsSync(base)) {
       fs.rmSync(base, { recursive: true, force: true });
     }
@@ -2524,12 +2636,14 @@ export const isReadingRawPDF = (book: Book) => {
     !ConfigService.getAllListConfig("convertPDFBooks").includes(book.key)
   );
 };
+// 固定版式的 EPUB/MOBI/AZW3/AZW 与图片型 UMD 共用同一套多 iframe 分页渲染
 export const isFixedLayoutComic = (book: Book) => {
   return (
     (book.format === "EPUB" ||
       book.format === "MOBI" ||
       book.format === "AZW3" ||
-      book.format === "AZW") &&
+      book.format === "AZW" ||
+      book.format === "UMD") &&
     book.layout === "pre-paginated"
   );
 };
@@ -2587,6 +2701,50 @@ export const isUndockedPopupBoxOpen = (
     viewArea.isOpenMenu &&
     POPUP_BOX_MODES.includes(viewArea.menuMode)
   );
+};
+
+// 阅读器顶栏设置弹窗内的原生 <select> 会弹出浏览器原生选项列表。列表是独立的
+// 原生窗口，选项超出弹窗范围后鼠标移入选项，页面会收到由弹窗容器补发的
+// mouseleave，导致弹窗在选择过程中被自动关闭。这里记录「原生下拉列表正在
+// 交互」，期间忽略由 mouseleave 触发的关闭请求，选择完成后恢复自动关闭。
+const NATIVE_SELECT_CHANGE_BUFFER = 300;
+let isNativeSelectInteracting = false;
+let nativeSelectChangeTimer: ReturnType<typeof setTimeout> | null = null;
+
+export const resetNativeSelectGuard = () => {
+  isNativeSelectInteracting = false;
+  if (nativeSelectChangeTimer) {
+    clearTimeout(nativeSelectChangeTimer);
+    nativeSelectChangeTimer = null;
+  }
+};
+
+// 原生下拉列表交互期间，弹窗不跟随 mouseleave 自动关闭
+export const shouldKeepSettingDialogOpen = () => isNativeSelectInteracting;
+
+// 在阅读器挂载时绑定：按下 <select> 开启保护，选择完成或点击其他位置后解除
+export const bindNativeSelectGuard = () => {
+  const handleMouseDown = (event: MouseEvent) => {
+    resetNativeSelectGuard();
+    isNativeSelectInteracting = !!(
+      event.target as HTMLElement | null
+    )?.closest?.("select");
+  };
+  // change 事件与随后补发的 mouseleave 之间没有固定顺序，留一段缓冲再恢复
+  const handleChange = () => {
+    if (nativeSelectChangeTimer) clearTimeout(nativeSelectChangeTimer);
+    nativeSelectChangeTimer = setTimeout(
+      resetNativeSelectGuard,
+      NATIVE_SELECT_CHANGE_BUFFER
+    );
+  };
+  document.addEventListener("mousedown", handleMouseDown, true);
+  document.addEventListener("change", handleChange, true);
+  return () => {
+    document.removeEventListener("mousedown", handleMouseDown, true);
+    document.removeEventListener("change", handleChange, true);
+    resetNativeSelectGuard();
+  };
 };
 // PPTX/PPT/XPS/OXPS/DjVu/OFD 复用漫画结构渲染，暂不支持笔记和高亮
 export const isFixedLayoutBook = (book: Book) => {

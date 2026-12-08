@@ -73,6 +73,18 @@ const AboutSetting = () => {
         </div>
       </div>
       <div className="setting-dialog-new-title">
+        <Trans>Changelog</Trans>
+
+        <span
+          className="change-location-button"
+          onClick={() => {
+            openExternalUrl(getWebsiteUrl() + getWebsiteLang() + "/changelog");
+          }}
+        >
+          <Trans>Visit</Trans>
+        </span>
+      </div>
+      <div className="setting-dialog-new-title">
         <Trans>Select update channel</Trans>
         <select
           name=""

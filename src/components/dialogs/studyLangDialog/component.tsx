@@ -9,7 +9,11 @@ import {
   fullTranslationLangList,
   wordFrequencyList,
 } from "../../../constants/dropdownList";
-import { detectLocalLanguage } from "../../../utils/common";
+import {
+  detectLocalLanguage,
+  resetNativeSelectGuard,
+  shouldKeepSettingDialogOpen,
+} from "../../../utils/common";
 import SwitchRow from "../../readerSettings/switchRow";
 import { useAppStore } from "../../../store/useAppStore";
 import { personalMode } from "../../../custom/personal";
@@ -146,6 +150,14 @@ const StudyLangDialog = () => {
         ConfigService.setReaderConfig("fullTranslationMode", "no");
         return;
       }
+      // 仅译文模式与生词释义互斥，开启仅译文时自动关闭生词释义
+      if (value === "target" && stateRef.current.isWordDefinition) {
+        ConfigService.deleteListConfig(
+          currentBook.key,
+          "wordDefinitionBooks"
+        );
+        mergeState({ isWordDefinition: false, wordDefinitionLang: "" });
+      }
       ConfigService.setListConfig(
         currentBook.key,
         "fullTranslationBooks"
@@ -184,6 +196,15 @@ const StudyLangDialog = () => {
           )
         );
         return;
+      }
+      // 仅译文模式与生词释义互斥，开启生词释义时自动关闭仅译文
+      if (stateRef.current.fullTranslationModeValue === "target") {
+        ConfigService.deleteListConfig(
+          currentBook.key,
+          "fullTranslationBooks"
+        );
+        ConfigService.setReaderConfig("fullTranslationMode", "no");
+        mergeState({ fullTranslationModeValue: "no" });
       }
       ConfigService.setListConfig(
         currentBook.key,
@@ -284,9 +305,12 @@ const StudyLangDialog = () => {
     <div
       className="sort-dialog-container scale-page-dialog-container study-lang-dialog-container"
       onMouseLeave={() => {
+        // 原生下拉列表打开时页面收不到鼠标事件，此时的 mouseleave 不代表用户要关闭弹窗
+        if (shouldKeepSettingDialogOpen()) return;
         handleStudyLangDialog(false);
       }}
       onMouseEnter={() => {
+        resetNativeSelectGuard();
         handleStudyLangDialog(true);
       }}
       style={{

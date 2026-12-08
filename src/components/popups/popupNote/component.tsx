@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import "./popupNote.css";
 import { isReadingRawPDF } from "../../../utils/common";
 import Note, { normalizeNoteType } from "../../../models/Note";
@@ -27,6 +27,12 @@ export interface PopupNoteProps {
   chapter: string;
 }
 
+const NOTE_TYPE_OPTIONS: { value: NoteType; label: string }[] = [
+  { value: "text", label: "Plain text" },
+  { value: "markdown", label: "MD" },
+  { value: "html", label: "HTML" },
+];
+
 const highlightUtil: any = new HighlightUtil(ConfigService);
 
 const PopupNote = (props: PopupNoteProps) => {
@@ -46,6 +52,9 @@ const PopupNote = (props: PopupNoteProps) => {
   const [note, setNote] = useState<Note | null>(null);
   const [editorText, setEditorText] = useState("");
   const [noteType, setNoteType] = useState<NoteType>("text");
+  // 保存是异步的，写库完成前弹窗仍可点击：连续点确认（或长按 CTRL+ENTER
+  // 自动重复）会给同一段选区各写入一条完全相同的笔记
+  const isSavingNoteRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,36 +121,32 @@ const PopupNote = (props: PopupNoteProps) => {
   };
 
   const createNote = async () => {
+    if (isSavingNoteRef.current) return;
+    isSavingNoteRef.current = true;
     let notes = editorText;
 
-    if (noteKey) {
-      let newNote = await DatabaseService.getRecord(noteKey, "notes");
-      newNote.notes = notes;
-      newNote.tag = tag;
-      newNote.type = noteType;
-      newNote.color =
-        highlightUtil.formatHighlightValue(highlight) || newNote.color;
-      DatabaseService.updateRecord(newNote, "notes").then(() => {
+    try {
+      if (noteKey) {
+        let newNote = await DatabaseService.getRecord(noteKey, "notes");
+        newNote.notes = notes;
+        newNote.tag = tag;
+        newNote.type = noteType;
+        newNote.color =
+          highlightUtil.formatHighlightValue(highlight) || newNote.color;
+        await DatabaseService.updateRecord(newNote, "notes");
         handleOpenMenu(false);
         handleFetchNotes();
         handleMenuMode("");
         handleNoteKey("");
         handleShowPopupNote(false);
         if (htmlBook && htmlBook.rendition) {
-          htmlBook.rendition.removeOneNote(
-            noteKey,
-            props.chapterDocIndex
-          );
+          htmlBook.rendition.removeOneNote(noteKey, props.chapterDocIndex);
           htmlBook.rendition.createOneNote(newNote, handleNoteClick);
         }
-      });
-    } else {
+        return;
+      }
       let cfi = JSON.stringify(
-        ConfigService.getObjectConfig(
-          currentBook.key,
-          "recordLocation",
-          {}
-        )
+        ConfigService.getObjectConfig(currentBook.key, "recordLocation", {})
       );
       if (isReadingRawPDF(currentBook)) {
         let bookLocation = htmlBook.rendition.getPositionByChapter(
@@ -151,9 +156,7 @@ const PopupNote = (props: PopupNoteProps) => {
       }
       let bookKey = currentBook.key;
       let range = JSON.stringify(
-        await htmlBook.rendition.getHighlightCoords(
-          props.chapterDocIndex
-        )
+        await htmlBook.rendition.getHighlightCoords(props.chapterDocIndex)
       );
 
       let percentage = ConfigService.getObjectConfig(
@@ -161,16 +164,12 @@ const PopupNote = (props: PopupNoteProps) => {
         "recordLocation",
         {}
       ).percentage
-        ? ConfigService.getObjectConfig(
-            currentBook.key,
-            "recordLocation",
-            {}
-          ).percentage
+        ? ConfigService.getObjectConfig(currentBook.key, "recordLocation", {})
+            .percentage
         : "0";
 
       let color =
-        highlightUtil.formatHighlightValue(highlight) ||
-        "background-#FEF3CD";
+        highlightUtil.formatHighlightValue(highlight) || "background-#FEF3CD";
 
       let newNote = new Note(
         bookKey,
@@ -185,22 +184,20 @@ const PopupNote = (props: PopupNoteProps) => {
         tag,
         noteType
       );
-      DatabaseService.saveRecord(newNote, "notes").then(async () => {
-        handleOpenMenu(false);
-        handleFetchNotes();
-        handleMenuMode("");
-        await htmlBook.rendition.createOneNote(
-          newNote,
-          handleNoteClick
-        );
-        let noteSyncManager = new NoteSyncManager(
-          DatabaseService,
-          ConfigService,
-          window.electronAPI?.fs,
-          window.electronAPI?.path
-        );
-        noteSyncManager.syncNote(newNote, bookKey);
-      });
+      await DatabaseService.saveRecord(newNote, "notes");
+      handleOpenMenu(false);
+      handleFetchNotes();
+      handleMenuMode("");
+      await htmlBook.rendition.createOneNote(newNote, handleNoteClick);
+      let noteSyncManager = new NoteSyncManager(
+        DatabaseService,
+        ConfigService,
+        window.electronAPI?.fs,
+        window.electronAPI?.path
+      );
+      noteSyncManager.syncNote(newNote, bookKey);
+    } finally {
+      isSavingNoteRef.current = false;
     }
   };
 
@@ -214,10 +211,7 @@ const PopupNote = (props: PopupNoteProps) => {
         handleFetchNotes();
         handleNoteKey("");
         if (htmlBook && htmlBook.rendition) {
-          htmlBook.rendition.removeOneNote(
-            noteKey,
-            props.chapterDocIndex
-          );
+          htmlBook.rendition.removeOneNote(noteKey, props.chapterDocIndex);
         }
 
         handleOpenMenu(false);
@@ -248,6 +242,21 @@ const PopupNote = (props: PopupNoteProps) => {
     noteItem: note,
   };
 
+  // Pill theme tokens, mirroring the stats page theme
+  // (src/pages/stats/component.tsx) so the pills adapt to the current
+  // skin exactly like the reading-stats range filter.
+  const skin = ConfigService.getReaderConfig("appSkin");
+  const isOSNight = ConfigService.getReaderConfig("isOSNight");
+  const darkMode =
+    skin === "night" || (skin === "system" && isOSNight === "yes");
+  const pillThemeStyle = {
+    "--pill-text": darkMode ? "#e0e0e0" : "#333333",
+    "--pill-card-bg": darkMode ? "#2a2a2a" : "#ffffff",
+    "--pill-border": darkMode ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.1)",
+    "--pill-hover-bg": darkMode ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.05)",
+    "--pill-muted": darkMode ? "rgba(255,255,255,0.55)" : "rgba(0,0,0,0.5)",
+  } as CSSProperties;
+
   return (
     <div className="note-editor">
       <div className="note-original-text">{text}</div>
@@ -266,6 +275,7 @@ const PopupNote = (props: PopupNoteProps) => {
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
+              !event.repeat &&
               (event.ctrlKey || event.metaKey) &&
               !(event.nativeEvent as any).isComposing
             ) {
@@ -284,25 +294,27 @@ const PopupNote = (props: PopupNoteProps) => {
       </div>
       <div className="note-option-row">
         <ColorOption {...(colorOptionProps as any)} />
-        <select
-          className="lang-setting-dropdown note-type-select"
-          value={noteType}
-          title={t("Note type")}
+        <div
+          className="note-type-tabs"
+          role="group"
           aria-label={t("Note type")}
-          onChange={(event) =>
-            handleTypeChange(event.target.value as NoteType)
-          }
+          style={pillThemeStyle}
         >
-          <option value="text" className="lang-setting-option">
-            {t("Plain text")}
-          </option>
-          <option value="markdown" className="lang-setting-option">
-            {t("Markdown")}
-          </option>
-          <option value="html" className="lang-setting-option">
-            {t("HTML")}
-          </option>
-        </select>
+          {NOTE_TYPE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className={`note-type-pill${
+                noteType === option.value ? " is-active" : ""
+              }`}
+              title={t("Note type")}
+              aria-pressed={noteType === option.value}
+              onClick={() => handleTypeChange(option.value)}
+            >
+              {t(option.label)}
+            </button>
+          ))}
+        </div>
       </div>
       <div
         className="note-tags"

@@ -96,9 +96,17 @@ const { isInside } = require('../src/utils/main/custom/runtime');
     assert.equal(await page.locator('.heatmap-cell[title]').count() >= 358, true);
     console.log('PASS recorded statistics, deleted-book history, ranking, book/date filters and both charts');
 
-    for (const [data, expectedKeys] of [[['stats-a'], ['stats-a']], [['stats-b', missingBookKey, 'stats-a'], ['stats-b', 'stats-a']], [[], []]]) {
+    const batchKeys = ['stats-b', missingBookKey, 'stats-a', 'stats-b'];
+    for (const [data, expectedKeys] of [[['stats-a'], ['stats-a']], [batchKeys, ['stats-a', 'stats-b']], [[], []]]) {
       const records = await invoke('database-command', { statement: 'getByKeysStatement', statementType: 'function', executeType: 'all', dbName: 'books', storagePath, data });
-      assert.deepEqual(records.map(record => record.key), expectedKeys);
+      assert.deepEqual(records.map(record => record.key).sort(), expectedKeys);
+    }
+    if (sourceMain) {
+      const orderedKeys = await page.evaluate(async keys => {
+        const { default: DatabaseService } = await import('/src/utils/storage/databaseService.ts');
+        return (await DatabaseService.getRecordsByKeys(keys, 'books')).map(record => record.key);
+      }, batchKeys);
+      assert.deepEqual(orderedKeys, ['stats-b', 'stats-a']);
     }
     for (const data of [null, [''], [1]]) {
       await assert.rejects(invoke('database-command', { statement: 'getByKeysStatement', statementType: 'function', executeType: 'all', dbName: 'books', storagePath, data }), /CUSTOM_INVALID_DATABASE_REQUEST/);
@@ -107,8 +115,10 @@ const { isInside } = require('../src/utils/main/custom/runtime');
     fs.mkdirSync(output, { recursive: true });
     await page.screenshot({ path: path.join(output, 'custom-stats-smoke.png') });
     await closeStats();
-    fs.writeFileSync(path.join(output, 'custom-stats-smoke.json'), JSON.stringify({ passed: true, sourceMain, checks: ['empty-library', 'recorded-statistics', 'deleted-book-history', 'ranking', 'book-filter', 'date-ranges', 'bar-and-line-charts', 'heatmap', 'batch-lookup-order', 'single-and-empty-lookup', 'invalid-lookup-parameters', 'return-to-library'] }, null, 2));
-    console.log('PASS ordered batch lookup, single/empty lookup and return to library');
+    const checks = ['empty-library', 'recorded-statistics', 'deleted-book-history', 'ranking', 'book-filter', 'date-ranges', 'bar-and-line-charts', 'heatmap', 'batch-lookup', 'single-and-empty-lookup', 'invalid-lookup-parameters', 'return-to-library'];
+    if (sourceMain) checks.push('batch-lookup-order');
+    fs.writeFileSync(path.join(output, 'custom-stats-smoke.json'), JSON.stringify({ passed: true, sourceMain, checks }, null, 2));
+    console.log('PASS batch/single/empty lookup and return to library');
   } finally {
     if (app) await app.close();
     if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('krc-test-stats-')) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

@@ -459,7 +459,7 @@ export interface OcrEngineOption {
 export const ocrEngineList: OcrEngineOption[] = [
   { label: "Please select", value: "", lang: "" },
   {
-    label: "Official AI OCR",
+    label: "Official OCR",
     value: "official-ai-ocr",
     lang: "general",
     isPro: true,
@@ -486,12 +486,15 @@ export const getOcrEngineList = (
   const pluginOptions = plugins.flatMap((plugin) => {
     if (plugin.type !== "ocr") return [];
     const definition = getBuiltinPluginDefinition(plugin.key);
-    if (!definition || definition.type !== "ocr") return [];
+    const label =
+      definition?.type === "ocr"
+        ? i18n.language.startsWith("zh")
+          ? definition.name.zhCN
+          : definition.name.en
+        : plugin.displayName;
     return [
       {
-        label: i18n.language.startsWith("zh")
-          ? definition.name.zhCN
-          : definition.name.en,
+        label,
         value: plugin.key,
         lang: "",
       },
