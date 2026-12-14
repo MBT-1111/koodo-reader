@@ -31,6 +31,26 @@ describe("Gemini and OpenAI-compatible reading protocols", () => {
     expect(compatible.url).toBe(connection.endpoint + "/openai/models");
     expect(compatible.headers.Authorization).toBe(`Bearer ${connection.apiKey}`);
   });
+  it("omits the default token limit for an OpenAI-compatible connection test", () => {
+    const request = createAIRequest({ ...connection, endpoint: "https://example.invalid/v1", providerId: "custom" }, {
+      system: input.system,
+      user: input.user,
+      maxTokens: null,
+    });
+    expect(request.body).not.toHaveProperty("max_tokens");
+  });
+  it("merges native model parameters with the reader's JSON response format", () => {
+    const request = createAIRequest({
+      ...connection,
+      isCustomAIRequestParams: true,
+      customAIRequestParams: JSON.stringify({ generationConfig: { temperature: 0.3, maxOutputTokens: 512, responseMimeType: "text/plain" } }),
+    }, input);
+    expect(request.body.generationConfig).toEqual({
+      temperature: 0.3,
+      maxOutputTokens: 512,
+      responseMimeType: "application/json",
+    });
+  });
   it("reads Gemini text parts while excluding thoughts and reports truncation or blocks", () => {
     expect(readAIText({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "private thought", thought: true }, { text: '{"texts":' }, { text: '["译文"]}' }] } }] }, true)).toBe('{"texts":["译文"]}');
     expect(() => readAIText({ candidates: [{ finishReason: "MAX_TOKENS" }] }, true)).toThrow("CUSTOM_AI_INCOMPLETE_RESPONSE");

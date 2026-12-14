@@ -1,12 +1,12 @@
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
-import { createAIRequest, readAIText } from "./protocol";
+import CryptoJS from "crypto-js";
+import { type AIConnection, createAIRequest, readAIText } from "./protocol";
 
 export type ReadingAI = "translation" | "dictionary" | "roles";
-interface Model { endpoint: string; modelId: string; apiKey: string; providerId: string }
 const modelKeys = { translation: "aiTranslateModel", dictionary: "aiDictModel", roles: "aiAssistanceModel" };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
-function model(kind: ReadingAI): Model {
+function model(kind: ReadingAI): AIConnection {
   const key = ConfigService.getReaderConfig(modelKeys[kind]);
   const entry: unknown = key && ConfigService.getObjectConfig(key, "aiModelConfig", null);
   let config: unknown = record(entry) ? entry.config : null;
@@ -15,10 +15,25 @@ function model(kind: ReadingAI): Model {
   let endpoint: URL;
   try { endpoint = new URL(config.endpoint); } catch { throw new Error("CUSTOM_AI_NOT_CONFIGURED"); }
   if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || /(^|\.)koodoreader\.(com|cn)$/i.test(endpoint.hostname)) throw new Error("CUSTOM_AI_NOT_CONFIGURED");
-  return { endpoint: endpoint.toString().replace(/\/$/, ""), modelId: config.modelId, apiKey: typeof config.apiKey === "string" ? config.apiKey : "", providerId: typeof config.providerId === "string" ? config.providerId : "" };
+  return {
+    endpoint: endpoint.toString().replace(/\/$/, ""),
+    modelId: config.modelId,
+    apiKey: typeof config.apiKey === "string" ? config.apiKey : "",
+    providerId: typeof config.providerId === "string" ? config.providerId : "",
+    isCustomAIRequestParams: config.isCustomAIRequestParams === true,
+    customAIRequestParams: typeof config.customAIRequestParams === "string" ? config.customAIRequestParams : "",
+  };
 }
 export function hasReadingAI(kind: ReadingAI): boolean { try { model(kind); return true; } catch { return false; } }
-export function readingAIIdentity(kind: ReadingAI): string { const value = model(kind), url = new URL(value.endpoint); return JSON.stringify([url.origin, url.pathname, value.modelId, value.providerId]); }
+export function readingAIIdentity(kind: ReadingAI): string {
+  const value = model(kind);
+  const url = new URL(value.endpoint);
+  const identity = [url.origin, url.pathname, value.modelId, value.providerId];
+  if (value.isCustomAIRequestParams) {
+    identity.push(CryptoJS.SHA256(value.customAIRequestParams || "").toString());
+  }
+  return JSON.stringify(identity);
+}
 export const readingAIErrorKey = (error: unknown): string => error instanceof Error && /^CUSTOM_AI_(NOT_CONFIGURED|REQUEST_FAILED|SERVICE_BUSY|INVALID_RESPONSE|INCOMPLETE_RESPONSE|TEXT_TOO_LONG)$/.test(error.message) ? `custom.ai.${error.message}` : "custom.ai.CUSTOM_AI_REQUEST_FAILED";
 
 async function request(kind: ReadingAI, instructions: string, data: unknown, signal?: AbortSignal): Promise<unknown> {

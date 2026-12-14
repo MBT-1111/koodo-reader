@@ -40,6 +40,34 @@ describe("personal reading AI without official services", () => {
     network.mockResolvedValue(response([]));
     await expect(personalBatchTranslation(["text"], "en", "zhCN")).rejects.toThrow("CUSTOM_AI_INVALID_RESPONSE");
   });
+  it("applies per-model parameters without exposing them in the translation cache identity", async () => {
+    const originalIdentity = readingAIIdentity("translation");
+    fixture.models.test = { config: {
+      endpoint: "https://example.invalid/v1",
+      modelId: "synthetic-model",
+      apiKey: "synthetic-secret",
+      isCustomAIRequestParams: true,
+      customAIRequestParams: JSON.stringify({
+        max_completion_tokens: 512,
+        model: "ignored-override",
+        stream: true,
+        user: "private-parameter",
+      }),
+    } };
+    network.mockResolvedValue(response({ texts: ["译文"] }));
+    await personalBatchTranslation(["text"], "en", "zhCN");
+    const payload = JSON.parse(String(network.mock.calls[0][1]?.body));
+    expect(payload).toMatchObject({
+      model: "synthetic-model",
+      stream: false,
+      max_completion_tokens: 512,
+      user: "private-parameter",
+    });
+    expect(payload).not.toHaveProperty("max_tokens");
+    const configuredIdentity = readingAIIdentity("translation");
+    expect(configuredIdentity).not.toBe(originalIdentity);
+    expect(configuredIdentity).not.toContain("private-parameter");
+  });
   it("validates dictionary output and maps it to the public reader annotation contract", async () => {
     network.mockResolvedValue(response([[{ word: "enigmatic", meaning: "mysterious", cn_meaning: "神秘的", apiKey: "discard", level: "C1" }, { word: "absent", meaning: "ignore" }]]));
     const result = await personalWordDefinitions(["An enigmatic example"], "四级", "en");

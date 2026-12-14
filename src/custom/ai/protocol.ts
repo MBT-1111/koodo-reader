@@ -1,7 +1,29 @@
-export interface AIConnection { endpoint: string; modelId: string; apiKey: string; providerId?: string }
-interface AIInput { system: string; user: string; json?: boolean; maxTokens?: number }
+export interface AICustomRequestParams {
+  isCustomAIRequestParams?: boolean;
+  customAIRequestParams?: string;
+}
+
+export interface AIConnection extends AICustomRequestParams {
+  endpoint: string;
+  modelId: string;
+  apiKey: string;
+  providerId?: string;
+}
+
+interface AIInput { system: string; user: string; json?: boolean; maxTokens?: number | null }
 interface AIHttpRequest { native: boolean; url: string; headers: Record<string, string>; body: Record<string, unknown> }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+export function parseCustomAIRequestParams(value: unknown): Record<string, unknown> {
+  if (typeof value !== "string" || !value.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return record(parsed) ? parsed : {};
+  } catch {
+    console.warn("Invalid custom AI request parameters, ignored");
+    return {};
+  }
+}
 
 export function isNativeGemini(connection: AIConnection): boolean {
   const url = new URL(connection.endpoint);
@@ -32,22 +54,39 @@ export function createAIRequest(connection: AIConnection, input: AIInput): AIHtt
   const native = isNativeGemini(connection);
   const url = native ? geminiBase(connection) : new URL(connection.endpoint);
   const modelId = native || url.hostname === "generativelanguage.googleapis.com" ? connection.modelId.replace(/^models\//, "") : connection.modelId;
-  const maxTokens = input.maxTokens || 8192;
+  const maxTokens = input.maxTokens === null ? null : input.maxTokens || 8192;
+  const requestParams = connection.isCustomAIRequestParams
+    ? parseCustomAIRequestParams(connection.customAIRequestParams)
+    : {};
   if (native) {
     if (!/^[a-zA-Z0-9_.-]+$/.test(modelId)) throw new Error("CUSTOM_AI_NOT_CONFIGURED");
     url.pathname += `/models/${modelId}:generateContent`;
     return { native, url: url.toString(), headers: { "Content-Type": "application/json", "x-goog-api-key": connection.apiKey }, body: {
+      ...requestParams,
       systemInstruction: { parts: [{ text: input.system }] },
       contents: [{ role: "user", parts: [{ text: input.user }] }],
-      generationConfig: { maxOutputTokens: maxTokens, ...(input.json ? { responseMimeType: "application/json" } : {}) },
+      generationConfig: {
+        ...(maxTokens === null ? {} : { maxOutputTokens: maxTokens }),
+        ...(record(requestParams.generationConfig) ? requestParams.generationConfig : {}),
+        ...(input.json ? { responseMimeType: "application/json" } : {}),
+      },
     } };
   }
   url.pathname = url.pathname.replace(/\/+$/, "");
   if (!url.pathname.endsWith("/chat/completions")) url.pathname += "/chat/completions";
+  const tokenLimit = maxTokens !== null && !("max_completion_tokens" in requestParams)
+    ? { max_tokens: maxTokens }
+    : {};
+  const thinking = !connection.isCustomAIRequestParams && /(^|\.)deepseek\.com$/i.test(url.hostname)
+    ? { thinking: { type: "disabled" } }
+    : {};
   return { native, url: url.toString(), headers: { "Content-Type": "application/json", ...(connection.apiKey ? { Authorization: `Bearer ${connection.apiKey}` } : {}) }, body: {
-    model: modelId, stream: false, max_tokens: maxTokens,
+    ...tokenLimit,
+    ...thinking,
+    ...requestParams,
+    model: modelId,
+    stream: false,
     ...(input.json ? { response_format: { type: "json_object" } } : {}),
-    ...(/(^|\.)deepseek\.com$/i.test(url.hostname) ? { thinking: { type: "disabled" } } : {}),
     messages: [{ role: "system", content: input.system }, { role: "user", content: input.user }],
   } };
 }

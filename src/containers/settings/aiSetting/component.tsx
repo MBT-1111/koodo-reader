@@ -4,7 +4,12 @@ import { useState } from "react";
 import { Trans } from "react-i18next";
 import toast from "react-hot-toast";
 import { handleContextMenu, vexTextareaAsync } from "../../../utils/common";
-import { aiRequest } from "../../../utils/request/common";
+import {
+  aiRequest,
+  getDefaultAIRequestParams,
+} from "../../../utils/request/common";
+import type { AICustomRequestParams } from "../../../utils/request/common";
+import SwitchRow from "../../../components/readerSettings/switchRow";
 import {
   ConfigService,
   KookitConfig,
@@ -13,7 +18,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import { personalMode } from "../../../custom/personal";
 import { createAIRequest, geminiModelsRequest, isNativeGemini, readAIText } from "../../../custom/ai/protocol";
 
-export interface AIModelConfig {
+export interface AIModelConfig extends AICustomRequestParams {
   endpoint: string;
   modelName: string;
   modelId: string;
@@ -42,6 +47,8 @@ export interface SettingInfoState {
   aiTranslatePrompt: string;
   aiDictPrompt: string;
   aiAssistancePrompt: string;
+  isCustomAIRequestParams: boolean;
+  customAIRequestParams: string;
 }
 
 const AISetting = () => {
@@ -70,6 +77,8 @@ const AISetting = () => {
     aiDictPrompt: ConfigService.getReaderConfig("aiDictPrompt") || "",
     aiAssistancePrompt:
       ConfigService.getReaderConfig("aiAssistancePrompt") || "",
+    isCustomAIRequestParams: false,
+    customAIRequestParams: "",
   }));
   const stateRef = useLatest(state);
 
@@ -125,6 +134,8 @@ const AISetting = () => {
       isTesting: false,
       testResult: "",
       fetchedModels: [],
+      isCustomAIRequestParams: false,
+      customAIRequestParams: "",
     });
   };
 
@@ -132,6 +143,8 @@ const AISetting = () => {
     const provider = KookitConfig.AiProviderList.find(
       (p) => p.id === providerId
     );
+    const { isCustomAIRequestParams, customAIRequestParams } =
+      stateRef.current;
     updateState({
       selectedProvider: providerId,
       selectedModel: "",
@@ -140,6 +153,11 @@ const AISetting = () => {
       modelId: "",
       fetchedModels: [],
       testResult: "",
+      // 已开启自定义且输入框为空时，跟随所选厂商预填默认参数
+      customAIRequestParams:
+        isCustomAIRequestParams && !customAIRequestParams.trim()
+          ? getDefaultAIRequestParams(providerId)
+          : customAIRequestParams,
     });
   };
 
@@ -226,14 +244,33 @@ const AISetting = () => {
   };
 
   const handleTest = async () => {
-    const { endpoint, modelId, apiKey } = stateRef.current;
+    const {
+      endpoint,
+      modelId,
+      apiKey,
+      selectedProvider,
+      isCustomAIRequestParams,
+      customAIRequestParams,
+    } = stateRef.current;
     if (!endpoint || !modelId || !apiKey) {
       toast.error(t("Please fill in all required fields"));
       return;
     }
     updateState({ isTesting: true, testResult: "" });
     try {
-      const query = createAIRequest({ endpoint, modelId, apiKey, providerId: stateRef.current.selectedProvider }, { system: "This is a connection test.", user: "Reply only OK.", maxTokens: 1024 });
+      const connection = {
+        endpoint,
+        modelId,
+        apiKey,
+        providerId: selectedProvider,
+        isCustomAIRequestParams,
+        customAIRequestParams,
+      };
+      const query = createAIRequest(connection, {
+        system: "This is a connection test.",
+        user: "Reply only OK.",
+        maxTokens: isNativeGemini(connection) ? 1024 : null,
+      });
       const response = await aiRequest(
         query.url,
         "POST",
@@ -266,10 +303,29 @@ const AISetting = () => {
       selectedProvider,
       isEditing,
       editingKey,
+      isCustomAIRequestParams,
+      customAIRequestParams,
     } = stateRef.current;
     if (!endpoint || !modelName || !modelId || !apiKey) {
       toast.error(t("Please fill in all required fields"));
       return;
+    }
+    if (isCustomAIRequestParams && customAIRequestParams.trim()) {
+      let customParams: any;
+      try {
+        customParams = JSON.parse(customAIRequestParams);
+      } catch {
+        toast.error(t("Invalid JSON format"));
+        return;
+      }
+      if (
+        !customParams ||
+        typeof customParams !== "object" ||
+        Array.isArray(customParams)
+      ) {
+        toast.error(t("Request parameters must be a JSON object"));
+        return;
+      }
     }
     const provider = KookitConfig.AiProviderList.find(
       (p) => p.id === selectedProvider
@@ -281,6 +337,8 @@ const AISetting = () => {
       apiKey,
       providerId: selectedProvider || "custom",
       providerName: provider ? provider.name : "Custom",
+      isCustomAIRequestParams,
+      customAIRequestParams,
     };
     const key = isEditing ? editingKey : Date.now().toString();
     const modelEntry = {
@@ -294,6 +352,16 @@ const AISetting = () => {
       toast.success(
         t(isEditing ? "Update successful" : "Addition successful")
       );
+      if (!isEditing) {
+        toast(
+          t(
+            "Click Model assignment below the model list; complete the assignment before using the model"
+          ),
+          {
+            duration: 5000,
+          }
+        );
+      }
       handleFetchPlugins();
       resetForm();
     } catch (e: any) {
@@ -347,6 +415,8 @@ const AISetting = () => {
       modelName: config.modelName || plugin.displayName || "",
       modelId: config.modelId || "",
       apiKey: config.apiKey || "",
+      isCustomAIRequestParams: config.isCustomAIRequestParams === true,
+      customAIRequestParams: config.customAIRequestParams || "",
       testResult: "",
       fetchedModels: [],
     });
@@ -530,6 +600,48 @@ const AISetting = () => {
                 onChange={(e) => updateState({ modelId: e.target.value.trim() })}
               />
             </div>
+
+            {/* Custom request parameters for this model */}
+            <SwitchRow
+              variant="setting"
+              title={<Trans>Custom AI request parameters</Trans>}
+              isEnabled={state.isCustomAIRequestParams}
+              style={{ marginLeft: 0, width: "100%", marginTop: "16px" }}
+              onClick={() => {
+                const next = !state.isCustomAIRequestParams;
+                let customAIRequestParams = state.customAIRequestParams;
+                // 开启时用当前厂商内置的关闭思考参数预填
+                if (next && !customAIRequestParams.trim()) {
+                  customAIRequestParams = getDefaultAIRequestParams(
+                    state.selectedProvider
+                  );
+                }
+                updateState({
+                  isCustomAIRequestParams: next,
+                  customAIRequestParams,
+                });
+              }}
+            />
+            {state.isCustomAIRequestParams && (
+              <>
+                <textarea
+                  className="token-dialog-token-box"
+                  placeholder={t(
+                    "Enter custom request parameters in JSON format"
+                  )}
+                  value={state.customAIRequestParams}
+                  onChange={(e) =>
+                    updateState({ customAIRequestParams: e.target.value })
+                  }
+                />
+                <p
+                  className="setting-option-subtitle"
+                  style={{ margin: 0, marginTop: "4px" }}
+                >
+                  <Trans>When enabled, this model uses these parameters instead of the built-in ones used to disable thinking</Trans>
+                </p>
+              </>
+            )}
           </>
         )}
 
@@ -760,29 +872,20 @@ const AISetting = () => {
         </select>
       </div>
 
-      <div className="setting-dialog-new-plugin">
-        <span
-          style={{ fontWeight: "bold" }}
-          onClick={() => {
-            updateState({
-              isAddNew: true,
-              isEditing: false,
-              editingKey: "",
-              selectedProvider: "",
-              selectedModel: "",
-              endpoint: "",
-              modelName: "",
-              modelId: "",
-              apiKey: "",
-              testResult: "",
-              fetchedModels: [],
-            });
-            scrollSettingInfoTop();
-          }}
-        >
-          <Trans>Add new model</Trans>
-        </span>
-      </div>
+      {!state.isAddNew && (
+        <div className="setting-dialog-new-plugin">
+          <span
+            style={{ fontWeight: "bold" }}
+            onClick={() => {
+              resetForm();
+              updateState({ isAddNew: true });
+              scrollSettingInfoTop();
+            }}
+          >
+            <Trans>Add new model</Trans>
+          </span>
+        </div>
+      )}
     </>
   );
 };

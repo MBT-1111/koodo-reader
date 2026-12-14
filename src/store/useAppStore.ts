@@ -31,6 +31,7 @@ import { NATURAL_VOICE_SAPI_ADAPTER_PLUGIN_KEY } from "../utils/plugins/catalog"
 import type { PluginConfig, PluginVoice } from "../utils/plugins/types";
 import { handleExitApp } from "../utils/request/common";
 import { HighlightValue } from "../utils/common";
+import { getCollectionPercentageNumber } from "../utils/reader/bookConfigCache";
 import toast from "react-hot-toast";
 
 const collectionUtil = new CollectionUtil(ConfigService);
@@ -494,7 +495,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         collectionList.forEach((collection) => {
           sortable.push([
             collection.key,
-            collectionUtil.getCollectionPercentageNumber(collection),
+            getCollectionPercentageNumber(collection),
           ]);
         });
         sortable.sort(function (a, b) {
@@ -796,9 +797,6 @@ export const useAppStore = create<AppState>()((set, get) => {
             pluginList.push(sumPlugin);
           }
           const isAuthed = (await TokenService.getToken("is_authed")) === "yes";
-          if (isAuthed && !ConfigService.getItem("serverRegion")) {
-            ConfigService.setItem("serverRegion", "global");
-          }
           if (!personalMode && ConfigService.getReaderConfig("isDisableAI") !== "yes") {
             let sortedVoiceList = [
               ...KookitConfig.OfficialVoiceList.map((item) => {
@@ -878,9 +876,6 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         TokenService.getToken("is_authed").then((value) => {
           let isAuthed = value === "yes";
-          if (isAuthed && !ConfigService.getItem("serverRegion")) {
-            ConfigService.setItem("serverRegion", "global");
-          }
           get().handleAuthed(isAuthed);
         });
       } catch (error) {

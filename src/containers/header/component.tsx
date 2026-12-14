@@ -35,6 +35,7 @@ import {
   confirmBrowserStorageWarningAsync,
   generateSyncRecord,
   getBookPartialMd5,
+  getServerRegion,
   getTaskStats,
   getWebsiteLang,
   getWebsiteUrl,
@@ -890,72 +891,78 @@ const Header = (props: HeaderProps) => {
             </span>
           </div>
         )}
-        <div
-          className="setting-icon-container"
-          onClick={async () => {
-            if (personalMode) {
-              if (state.isSync) return;
-              setIsSync(true);
-              try {
-                const status = await customSyncIPC<SyncStatus>("status");
-                if (!status.connections.length) { handleSetting(true); handleSettingMode("sync"); return; }
-                const selected = await vexSelectAsync(t("custom.sync.chooseTarget"), status.connections.map((connection) => ({
-                  value: connection.provider,
-                  label: t("custom.sync.targetLabel", { provider: t(`custom.sync.${connection.provider}`), destination: connection.folder || connection.email || t("custom.sync.savedAccount"), namespace: connection.namespace }),
-                })));
-                if (!selected) return;
-                const result = await runCustomSync({}, selected as SyncProvider);
-                toast.success(t(result.unchanged ? "custom.sync.unchanged" : "custom.sync.complete"));
-                if (result.conflicts.length) { handleSetting(true); handleSettingMode("sync"); }
-                if (result.pendingBooks) toast(t("custom.sync.pendingBooks", { count: result.pendingBooks }));
-              } catch (error) { toast.error(t(syncErrorKey(error))); }
-              finally { setIsSync(false); }
-              return;
-            }
-            if (isAuthed) {
-              if (!ConfigService.getItem("defaultSyncOption")) {
-                toast(
-                  t(
-                    "Please add data source in the setting-Sync and backup first"
-                  )
-                );
-                handleSetting(true);
-                handleSettingMode("sync");
+        {(personalMode ||
+          isAuthed ||
+          window.location.hostname !== "web.koodoreader.cn") && (
+          <div
+            className="setting-icon-container"
+            onClick={async () => {
+              if (personalMode) {
+                if (state.isSync) return;
+                setIsSync(true);
+                try {
+                  const status = await customSyncIPC<SyncStatus>("status");
+                  if (!status.connections.length) { handleSetting(true); handleSettingMode("sync"); return; }
+                  const selected = await vexSelectAsync(t("custom.sync.chooseTarget"), status.connections.map((connection) => ({
+                    value: connection.provider,
+                    label: t("custom.sync.targetLabel", { provider: t(`custom.sync.${connection.provider}`), destination: connection.folder || connection.email || t("custom.sync.savedAccount"), namespace: connection.namespace }),
+                  })));
+                  if (!selected) return;
+                  const result = await runCustomSync({}, selected as SyncProvider);
+                  toast.success(t(result.unchanged ? "custom.sync.unchanged" : "custom.sync.complete"));
+                  if (result.conflicts.length) { handleSetting(true); handleSettingMode("sync"); }
+                  if (result.pendingBooks) toast(t("custom.sync.pendingBooks", { count: result.pendingBooks }));
+                } catch (error) { toast.error(t(syncErrorKey(error))); }
+                finally { setIsSync(false); }
                 return;
               }
-              setIsSync(true);
-              let userInfo = await handleFetchUserInfo();
-              await handleCloudSync(userInfo);
-            } else {
-              if (
-                ConfigService.getReaderConfig("isEnableKoReaderSync") !== "yes"
-              ) {
-                toast(t("Please upgrade to Pro to use this feature"));
-                handleSetting(true);
-                handleSettingMode("account");
-                setIsSync(false);
-              } else {
+              if (isAuthed) {
+                if (!ConfigService.getItem("defaultSyncOption")) {
+                  toast(
+                    t(
+                      "Please add data source in the setting-Sync and backup first"
+                    )
+                  );
+                  handleSetting(true);
+                  handleSettingMode("sync");
+                  return;
+                }
                 setIsSync(true);
-                await handleKOReaderSync();
-                setIsSync(false);
+                let userInfo = await handleFetchUserInfo();
+                await handleCloudSync(userInfo);
+              } else {
+                if (
+                  ConfigService.getReaderConfig("isEnableKoReaderSync") !==
+                  "yes"
+                ) {
+                  toast(t("Please upgrade to Pro to use this feature"));
+                  handleSetting(true);
+                  handleSettingMode("account");
+                  setIsSync(false);
+                } else {
+                  setIsSync(true);
+                  await handleKOReaderSync();
+                  setIsSync(false);
+                }
               }
-            }
-          }}
-          style={{ marginTop: "2px" }}
-        >
-          <span
-            data-tooltip-id="my-tooltip"
-            data-tooltip-content={t("Sync")}
-            data-tooltip-place="left"
+            }}
+            style={{ marginTop: "2px" }}
           >
             <span
-              className={
-                "icon-sync setting-icon" + (state.isSync ? " icon-rotate" : "")
-              }
-              style={{ fontSize: "25px" }}
-            ></span>
-          </span>
-        </div>
+              data-tooltip-id="my-tooltip"
+              data-tooltip-content={t("Sync")}
+              data-tooltip-place="left"
+            >
+              <span
+                className={
+                  "icon-sync setting-icon" +
+                  (state.isSync ? " icon-rotate" : "")
+                }
+                style={{ fontSize: "25px" }}
+              ></span>
+            </span>
+          </div>
+        )}
       </div>
 
       {!personalMode && !isAuthed &&
@@ -1019,7 +1026,9 @@ const Header = (props: HeaderProps) => {
                       "/pricing?temp_token=" +
                       tempToken +
                       "&device_uuid=" +
-                      deviceUuid
+                      deviceUuid +
+                      "&region=" +
+                      getServerRegion()
                   );
                 } else if (response.code === 401) {
                   handleFetchAuthed();
@@ -1058,7 +1067,9 @@ const Header = (props: HeaderProps) => {
                       "/pricing?temp_token=" +
                       tempToken +
                       "&device_uuid=" +
-                      deviceUuid
+                      deviceUuid +
+                      "&region=" +
+                      getServerRegion()
                   );
                 } else if (response.code === 401) {
                   handleFetchAuthed();

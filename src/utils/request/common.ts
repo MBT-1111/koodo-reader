@@ -2,6 +2,8 @@ import axios from "axios";
 import toast from "react-hot-toast";
 import i18n from "../../i18n";
 import { SSE } from "sse.js";
+import { parseCustomAIRequestParams } from "../../custom/ai/protocol";
+import type { AICustomRequestParams } from "../../custom/ai/protocol";
 import {
   CommonTool,
   ConfigService,
@@ -12,6 +14,9 @@ import { resetUserRequest } from "./user";
 import { resetThirdpartyRequest } from "./thirdparty";
 import { isElectron } from "react-device-detect";
 import TokenService from "../storage/tokenService";
+
+export type { AICustomRequestParams } from "../../custom/ai/protocol";
+
 const PUBLIC_URL = "https://api.koodoreader.com";
 const CN_PUBLIC_URL = "https://api.koodoreader.cn";
 export const getPublicUrl = () => {
@@ -92,6 +97,26 @@ export const aiRequest = async (
   };
 };
 
+// 某个厂商内置的关闭思考参数，用于表单预填；没有对应厂商时填空串
+export const getDefaultAIRequestParams = (providerId: string): string => {
+  const params = CommonTool.getDisableThinkingParams(providerId || "");
+  if (!params || Object.keys(params).length === 0) {
+    return "";
+  }
+  return JSON.stringify(params, null, 2);
+};
+
+// 关闭思考的请求参数：模型开启自定义后完全以用户配置为准，不再使用内置参数
+export const getAIRequestParams = (
+  providerId: string,
+  customRequestParams?: AICustomRequestParams
+): Record<string, unknown> => {
+  if (!customRequestParams?.isCustomAIRequestParams) {
+    return CommonTool.getDisableThinkingParams(providerId);
+  }
+  return parseCustomAIRequestParams(customRequestParams.customAIRequestParams);
+};
+
 export const chatStream = async (
   url: string,
   providerId: string,
@@ -99,7 +124,8 @@ export const chatStream = async (
   model: string,
   prompt: string,
   chat: any[],
-  onMessage: (result) => void
+  onMessage: (result) => void,
+  customRequestParams?: AICustomRequestParams
 ) => {
   const messages = [...chat, { role: "user", content: prompt }].slice(-5);
   const chatUrl = url + "/chat/completions";
@@ -111,7 +137,7 @@ export const chatStream = async (
     model,
     messages,
     stream: true,
-    ...CommonTool.getDisableThinkingParams(providerId || ""),
+    ...getAIRequestParams(providerId || "", customRequestParams),
   });
 
   return new Promise<{ done: boolean }>((resolve, reject) => {
